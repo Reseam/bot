@@ -1,4 +1,4 @@
-reseam_version := "1.4.0"
+reseam_version := "1.7.0"
 sandbox := "root/usr/local/lib/reseam-bot/sandbox"
 
 check:
