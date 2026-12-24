@@ -20,8 +20,14 @@ const SUMMARY_LIMIT: usize = 1_500;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Escalate {
-    /// App, versions, device, what happens, and what was tried
-    summary: String,
+    /// What happens, in one sentence
+    problem: String,
+    /// App with its version and the patches version
+    app: String,
+    /// Phone model and Android version
+    phone: String,
+    /// Fixes they already tried, in a few words
+    tried: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -87,7 +93,7 @@ pub fn for_run(run: &Arc<Run>) -> ToolSet {
         ),
         Tool::new(
             "escalate",
-            "Hand this thread to the Reseam team. It pings them once, and you stop answering here until they hand it back.",
+            "Hand this thread to the Reseam team. It posts these details in the thread, pings them once, and you stop answering here until they hand it back.",
             run.clone(),
             escalate,
         ),
@@ -119,6 +125,12 @@ async fn read_source(run: Arc<Run>, arguments: source::Read) -> Result<ToolOutpu
 }
 
 async fn escalate(run: Arc<Run>, arguments: Escalate) -> Result<ToolOutput> {
+    let Escalate {
+        problem,
+        app,
+        phone,
+        tried,
+    } = arguments;
     if current_thread(&run).await?.state == State::Team {
         bail!("the team already has this thread");
     }
@@ -127,12 +139,14 @@ async fn escalate(run: Arc<Run>, arguments: Escalate) -> Result<ToolOutput> {
         .iter()
         .map(|id| format!("<@{id}> "))
         .collect::<String>();
-    let summary = truncate_chars(&arguments.summary, SUMMARY_LIMIT);
+    let summary =
+        format!("**Problem:** {problem}\n**App:** {app}\n**Phone:** {phone}\n**Tried:** {tried}");
+    let summary = truncate_chars(&summary, SUMMARY_LIMIT);
     run.channel_id
         .send_message(
             &run.discord,
             serenity::CreateMessage::new()
-                .content(format!("{mentions}{summary}"))
+                .content(format!("{mentions}\n{summary}"))
                 .allowed_mentions(serenity::CreateAllowedMentions::new().users(owners)),
         )
         .await
@@ -147,13 +161,13 @@ async fn resolve(run: Arc<Run>, _arguments: Resolve) -> Result<ToolOutput> {
 }
 
 async fn report_failed_fix(run: Arc<Run>, arguments: FailedFix) -> Result<ToolOutput> {
-    let rule = arguments.rule.trim();
+    let rule = plain_text(&arguments.rule);
     let playbook = settings::playbook(&run.app.db, run.guild_id).await?;
-    if !playbook.lines().any(|line| line.trim() == rule) {
+    if !playbook.lines().any(|line| plain_text(line) == rule) {
         bail!("copy one full line from the playbook exactly");
     }
     let thread = current_thread(&run).await?;
-    let failing = alerts::record_failure(&run.app.db, rule, thread.user_id, thread.id).await?;
+    let failing = alerts::record_failure(&run.app.db, &rule, thread.user_id, thread.id).await?;
     if let Some(threads) = failing {
         let links = threads
             .iter()
@@ -166,6 +180,13 @@ async fn report_failed_fix(run: Arc<Run>, arguments: FailedFix) -> Result<ToolOu
         alerts::post(&run.app, &run.discord, &alert).await?;
     }
     Ok(ToolOutput::text("Recorded."))
+}
+
+fn plain_text(line: &str) -> String {
+    line.replace("**", "")
+        .trim()
+        .trim_start_matches("- ")
+        .to_owned()
 }
 
 async fn current_thread(run: &Run) -> Result<Thread> {
