@@ -15,7 +15,6 @@ use crate::{App, conversations, settings};
 
 const MAX_TURNS: u32 = 15;
 const TITLE_LIMIT: usize = 90;
-const HANDED_BACK: &str = "The team handed this thread back to you. Answer the person who opened it: read what they sent again and give them the next step.";
 
 pub async fn open(
     app: &Arc<App>,
@@ -82,11 +81,8 @@ pub async fn answer(
     }
     let model = chat::guild_model(app, guild_id, Tier::Member).await;
     let invoker = fetch_author(discord, message).await?;
-    let preface = match thread.state {
-        State::Team => format!(
-            "{HANDED_BACK}\n\n{}",
-            history::since_last_answer(discord, guild_id, message).await?
-        ),
+    let missed = match thread.state {
+        State::Team => history::since_last_answer(discord, guild_id, message).await?,
         State::Active | State::Closed => String::new(),
     };
     let input = context::addressed_message(
@@ -96,7 +92,7 @@ pub async fn answer(
         &invoker,
         model.config.vision,
         ContextInput::from(message),
-        preface,
+        missed,
     )
     .await;
     launch(app, discord, thread, invoker, model, input).await
