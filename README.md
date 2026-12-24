@@ -26,6 +26,7 @@ Mention the bot or reply to it to start a run, and reply to its answer to contin
 | `Ask about this` (message menu) | team | Ask a question about a message |
 | `Create issue` (message menu) | team | Draft an issue from a message and create it after approval |
 | `/remind set`, `/remind list`, `/remind cancel` | team | Ping yourself in the channel after a delay, list your reminders, or cancel one |
+| `/sync` | team | Replace the saved support playbook with the playbook channel |
 | `/mcp status` | team | MCP server status and tools |
 | `/mcp reconnect server` | owners | Reconnect an MCP server |
 | `/personality` | owners | Write or clear extra instructions for the bot's tone and style |
@@ -37,6 +38,19 @@ Mention the bot or reply to it to start a run, and reply to its answer to contin
 | `/purge` | Manage Messages | Delete up to 100 matching messages from the last 14 days |
 | `/slowmode`, `/lock`, `/unlock` | Manage Channels | `/lock` saves the channel's permissions and `/unlock` restores them |
 | `/modlog [channel]` | Manage Server | Set or show the moderation log channel |
+
+## Support
+
+With `[support]` configured, the bot helps members in the help channel. Everyone can use it there, with or without the AI Access role.
+
+- The bot reads each new message from a member and opens a thread to answer in when there is something to help with. Replies to someone else are ignored. Later messages from the same person in the help channel go to their open thread.
+- Team members and helpers never get a thread. Their message in a help thread stops the bot there until one of them mentions it.
+- The bot answers from the playbook and from the source of the latest stable Reseam Manager and patches releases, which it checks for every hour. It has no shell, web, moderation, or write access in these threads.
+- When it can't help, it pings the owners once in the thread and stops answering. When the member says it works, it closes the thread. Threads close after a day without messages.
+
+The playbook is every message people wrote in the playbook channel, oldest first. `/sync` (team) replaces the saved copy, and open threads use the new one from their next answer. Anyone who can write in that channel can change what the bot says, so keep it team-only.
+
+The bot posts to the alerts channel when the same fix fails for three people in 24 hours.
 
 ## Sandbox
 
@@ -72,6 +86,7 @@ Run any bridge command with `--help` for its flags and limits.
 | `DISCORD_TOKEN` | Bot token |
 | `DISCORD_GUILD_ID` | Server the slash commands register to |
 | `DISCORD_OWNER_ID`, `DISCORD_TEAM_ROLE_ID`, `DISCORD_AI_ROLE_ID` | Who can use the AI |
+| `DISCORD_HELP_CHANNEL_ID`, `DISCORD_PLAYBOOK_CHANNEL_ID`, `DISCORD_ALERTS_CHANNEL_ID`, `DISCORD_HELPER_ROLE_ID` | Support channels and the role that can stop the bot in a help thread |
 | `DATA_DIR` | SQLite database, sandbox workspaces, cloned repositories |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Any OpenAI-compatible Chat Completions endpoint, the `openrouter` provider |
 | `ANTHROPIC_API_KEY` | Claude API key from the Claude Console, the `anthropic` provider |
@@ -84,6 +99,7 @@ Run any bridge command with `--help` for its flags and limits.
 Notable settings in `config.toml`:
 
 - `[llm]` `default_model` is the `provider/model-id` used until `/model` picks another. Each `[llm.providers.<name>]` has a `kind` (`openai` for Chat Completions endpoints, `anthropic` for the Claude Messages API), `base_url`, `api_key`, and a `models` list. Each model's `context_window` and `max_output_tokens` must match the model. Set `vision = false` for models without image input. A model's `extra_body` is merged into every request, e.g. `extra_body = { reasoning = { effort = "medium" } }`, or `extra_body.output_config = { effort = "high" }` for Claude. Claude requests cache the system prompt and the conversation for an hour, so replies within that hour reread the conversation from cache.
+- `[support]` (optional) enables help threads: `help_channel_id`, `playbook_channel_id`, `alerts_channel_id`, and `helper_role_ids`.
 - `[agent]` `max_turns` (default 100; the last step has no tools and must answer), `history_messages` (0 to 100, default 0), `conversation_retention_days` (default 30), `compact_at_tokens` (default 500000), `compaction_reserve_tokens`, `keep_recent_tokens`.
 - `[sandbox.modal]` (optional) enables the real sandbox: `token_id`, `token_secret`, the Modal `app`, the published `image` name, and the `cpu` cores and `memory_mib` each container reserves. Build and publish the image once, and again after changing `sandbox/image/Dockerfile`: `npm --prefix sandbox run build && node --env-file=.env sandbox/dist/image.js reseam-bot reseam-android`.
 - `[storage]` (optional) enables `share`: an S3-compatible `endpoint`, `region`, `bucket`, a key `prefix` ending in `/` that the bot owns, and the access keys.

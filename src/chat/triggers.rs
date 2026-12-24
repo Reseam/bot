@@ -5,7 +5,8 @@ use poise::serenity_prelude as serenity;
 use tokio::sync::OwnedMutexGuard;
 use tracing::{debug, error, info};
 
-use super::{NewRun, RunRequest, context, guild_model, run, start_new};
+use super::context::{self, ContextInput};
+use super::{NewRun, RunRequest, guild_model, run, start_new};
 use crate::access::{self, has_ai_access};
 use crate::{App, conversations};
 
@@ -31,12 +32,11 @@ pub async fn handle_message(
     if !mentions_bot(discord, message, guild_id, bot_id) && !is_bot_reply && active.is_none() {
         return Ok(());
     }
-    let roles = message
-        .member
-        .as_deref()
-        .map(|member| member.roles.as_slice())
-        .unwrap_or_default();
-    if !has_ai_access(&app.config, message.author.id, roles) {
+    if !has_ai_access(
+        &app.config,
+        message.author.id,
+        access::author_roles(message),
+    ) {
         debug!(user_id = %message.author.id, "ignoring message from member without AI access");
         return Ok(());
     }
@@ -70,7 +70,7 @@ pub async fn handle_message(
         .member(discord)
         .await
         .context("failed to fetch message author member")?;
-    let input = context_input(message);
+    let input = ContextInput::from(message);
     let Some(conversation_id) = conversation_id else {
         return start_new(
             app,
@@ -146,7 +146,7 @@ async fn continue_conversation(
             &member,
             last_message_id,
             model.config.vision,
-            context_input(message),
+            ContextInput::from(message),
         )
         .await?,
     );
@@ -158,35 +158,24 @@ async fn continue_conversation(
             lock,
             guild_id,
             channel_id: message.channel_id,
-            reply_to: message.id,
+            reply_to: Some(message.id),
             invoker: member,
             model,
             transcript,
             prompt_prefix,
             sandbox_image,
+            profile: None,
         },
     )
     .await;
     Ok(())
 }
 
-fn context_input(message: &serenity::Message) -> context::ContextInput {
-    context::ContextInput {
-        before: message.id,
-        addressed_id: message.id,
-        timestamp: message.timestamp,
-        content: message.content.clone(),
-        mentions: message.mentions.clone(),
-        attachments: message.attachments.clone(),
-        referenced: message.referenced_message.clone(),
-    }
-}
-
 fn reaction(emoji: &str) -> serenity::ReactionType {
     serenity::ReactionType::Unicode(emoji.to_owned())
 }
 
-fn mentions_bot(
+pub fn mentions_bot(
     discord: &serenity::Context,
     message: &serenity::Message,
     guild_id: serenity::GuildId,

@@ -1,18 +1,13 @@
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use reqwest::Url;
-use tokio::process::Command;
-use tokio_util::sync::CancellationToken;
 
 use super::{CommandOutput, parse};
 use crate::chat::Run;
+use crate::git::Git;
 use crate::sandbox::{repos_dir, touch};
-
-const GIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Parser)]
 #[command(name = "repo", about = "Clone repositories into /repos")]
@@ -145,41 +140,6 @@ impl Repository {
             owner: (*owner).to_owned(),
             name: name.to_owned(),
         })
-    }
-}
-
-struct Git<'a> {
-    authorization: Option<&'a str>,
-    cancel: &'a CancellationToken,
-}
-
-impl Git<'_> {
-    async fn run(&self, cwd: &Path, args: &[&str]) -> Result<String> {
-        let mut command = Command::new("git");
-        if let Some(authorization) = self.authorization {
-            command.args([
-                "-c",
-                &format!("http.extraHeader=Authorization: {authorization}"),
-            ]);
-        }
-        command
-            .args(args)
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .kill_on_drop(true);
-        let output = tokio::select! {
-            () = self.cancel.cancelled() => bail!("git was cancelled"),
-            result = tokio::time::timeout(GIT_TIMEOUT, command.output()) => {
-                result.map_err(|_| anyhow!("git timed out"))?.context("failed to run git")?
-            }
-        };
-        if !output.status.success() {
-            bail!(
-                "git failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 }
 

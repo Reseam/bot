@@ -12,7 +12,7 @@ Reseam Bot is the AI assistant in the Reseam Discord server. It answers question
 |---|---|
 | Owners and the **Team** role | Everything in this guide |
 | The **AI Access** role | Chat, reading and summarizing Discord, and Discord actions they are allowed to do themselves. No web, repositories, Forgejo, or code |
-| Everyone else | The bot ignores them |
+| Everyone else | Help in **#help** threads. The bot ignores them elsewhere |
 
 Moderation slash commands are separate and follow normal Discord permissions.
 
@@ -24,6 +24,13 @@ Moderation slash commands are separate and follow normal Discord permissions.
 - **Attach files.** It reads images, PDFs, DOCX, and text files.
 - **Add details mid-run** by replying again. It picks them up at its next step.
 - If someone else replies to the same conversation while it is busy, their message gets ⏳ and runs afterward.
+
+## Help threads
+
+- Post a problem or question in **#help**. The bot opens a thread and answers there. No ping needed, and it ignores chat.
+- It asks for the debug file for most app problems: **Reseam Manager > the app > Save debug info**.
+- **Team and helpers:** write in a thread to take over, and the bot stops. Type @Reseam to hand it back.
+- **Team:** edit the rules in **#playbook**, then run `/sync`.
 
 ## While it works
 

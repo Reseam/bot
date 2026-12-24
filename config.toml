@@ -9,6 +9,12 @@ owner_ids = ["${DISCORD_OWNER_ID}"]
 team_role_ids = ["${DISCORD_TEAM_ROLE_ID}"]
 member_role_ids = ["${DISCORD_AI_ROLE_ID}"]
 
+[support]
+help_channel_id = "${DISCORD_HELP_CHANNEL_ID}"
+playbook_channel_id = "${DISCORD_PLAYBOOK_CHANNEL_ID}"
+alerts_channel_id = "${DISCORD_ALERTS_CHANNEL_ID}"
+helper_role_ids = ["${DISCORD_HELPER_ROLE_ID}"]
+
 [llm]
 default_model = "openrouter/${LLM_MODEL}"
 

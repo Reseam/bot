@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poise::serenity_prelude::{RoleId, UserId};
+use poise::serenity_prelude::{Message, RoleId, UserId};
 
 use crate::config::Config;
 use crate::{Data, Error};
@@ -26,6 +26,22 @@ pub fn is_team(config: &Config, user_id: UserId, roles: &[RoleId]) -> bool {
 
 pub fn has_ai_access(config: &Config, user_id: UserId, roles: &[RoleId]) -> bool {
     is_team(config, user_id, roles) || has_any(roles, &config.access.member_role_ids)
+}
+
+pub fn author_roles(message: &Message) -> &[RoleId] {
+    message
+        .member
+        .as_deref()
+        .map(|member| member.roles.as_slice())
+        .unwrap_or_default()
+}
+
+pub fn is_staff(config: &Config, user_id: UserId, roles: &[RoleId]) -> bool {
+    is_team(config, user_id, roles)
+        || config
+            .support
+            .as_ref()
+            .is_some_and(|support| has_any(roles, &support.helper_role_ids))
 }
 
 fn has_any(roles: &[RoleId], allowed: &[RoleId]) -> bool {

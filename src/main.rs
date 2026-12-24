@@ -10,6 +10,7 @@ mod conversations;
 mod db;
 mod discord;
 mod forge;
+mod git;
 mod llm;
 mod locks;
 mod mcp;
@@ -18,6 +19,7 @@ mod reminders;
 mod sandbox;
 mod settings;
 mod storage;
+mod support;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -52,6 +54,7 @@ pub struct App {
     pub mcp: mcp::Mcp,
     pub sandbox: Sandbox,
     pub storage: Option<Storage>,
+    pub help_locks: KeyedLocks<serenity::UserId>,
 }
 
 #[tokio::main]
@@ -96,6 +99,7 @@ async fn main() -> Result<()> {
         mcp,
         sandbox,
         storage,
+        help_locks: KeyedLocks::default(),
     });
     cleanup::spawn(app.clone());
     info!(data_dir = %app.config.data_dir.display(), "configuration loaded");
@@ -121,6 +125,9 @@ async fn main() -> Result<()> {
                 info!(user = %ready.user.name, user_id = %ready.user.id, "connected to Discord");
                 moderation::spawn_expired_bans(ctx.clone(), app.db.clone());
                 reminders::spawn(ctx.clone(), app.db.clone());
+                if app.config.support.is_some() {
+                    support::releases::spawn(app.clone());
+                }
                 poise::builtins::register_in_guild(ctx, &framework.options().commands, guild_id)
                     .await
                     .context("failed to register guild commands")?;
@@ -166,7 +173,13 @@ async fn event_handler(
     let discord = framework.serenity_context;
     match event {
         serenity::FullEvent::Message { new_message } => {
+            if support::handle_message(app, discord, new_message).await? {
+                return Ok(());
+            }
             chat::handle_message(app, discord, new_message).await
+        }
+        serenity::FullEvent::ThreadUpdate { new, .. } => {
+            support::handle_thread_update(app, new).await
         }
         serenity::FullEvent::InteractionCreate { interaction } => {
             match interaction.as_message_component() {

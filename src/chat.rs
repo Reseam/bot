@@ -15,19 +15,21 @@ use crate::discord::{ATTACHMENT_LIMIT, UPLOAD_LIMIT_BYTES};
 use crate::llm::{Message, Model, clear_replay};
 use crate::sandbox::SandboxKind;
 use crate::settings;
-use crate::tools;
 use crate::{App, access, conversations};
 
 pub mod approval;
 pub(crate) mod context;
+pub(crate) mod format;
+mod profile;
 mod prompt;
 mod render;
 mod runs;
 mod triggers;
 
+pub use profile::Profile;
 use render::{FinalState, Renderer};
 pub use runs::Runs;
-pub use triggers::{handle_component, handle_message};
+pub use triggers::{handle_component, handle_message, mentions_bot};
 
 pub struct Run {
     pub app: Arc<App>,
@@ -88,12 +90,13 @@ pub struct RunRequest {
     pub lock: OwnedMutexGuard<()>,
     pub guild_id: serenity::GuildId,
     pub channel_id: serenity::ChannelId,
-    pub reply_to: serenity::MessageId,
+    pub reply_to: Option<serenity::MessageId>,
     pub invoker: serenity::Member,
     pub model: Arc<Model>,
     pub transcript: Vec<Message>,
     pub prompt_prefix: Option<String>,
     pub sandbox_image: Option<String>,
+    pub profile: Option<Profile>,
 }
 
 pub struct NewRun {
@@ -137,12 +140,13 @@ pub async fn start_new(app: &Arc<App>, discord: &serenity::Context, new_run: New
             lock,
             guild_id: new_run.guild_id,
             channel_id: new_run.channel_id,
-            reply_to,
+            reply_to: Some(reply_to),
             invoker: new_run.invoker,
             model,
             transcript,
             prompt_prefix: None,
             sandbox_image: None,
+            profile: None,
         },
     ));
     Ok(())
@@ -160,6 +164,7 @@ pub async fn run(app: Arc<App>, discord: serenity::Context, request: RunRequest)
         mut transcript,
         prompt_prefix,
         sandbox_image,
+        profile,
     } = request;
     let mut renderer = match Renderer::start(&discord, channel_id, reply_to).await {
         Ok(renderer) => renderer,
@@ -169,7 +174,7 @@ pub async fn run(app: Arc<App>, discord: serenity::Context, request: RunRequest)
         }
     };
     let (steering, mut steering_rx) = mpsc::unbounded_channel();
-    let team = access::is_team(&app.config, invoker.user.id, &invoker.roles);
+    let team = profile.is_none() && access::is_team(&app.config, invoker.user.id, &invoker.roles);
     let sandbox = if team {
         guild_sandbox(&app, guild_id).await
     } else {
@@ -195,7 +200,6 @@ pub async fn run(app: Arc<App>, discord: serenity::Context, request: RunRequest)
         reply_files: Mutex::default(),
     });
     app.runs.start(&run);
-    app.runs.register_message(reply_to, &run);
     let started = Instant::now();
     info!(
         conversation_id,
@@ -207,18 +211,19 @@ pub async fn run(app: Arc<App>, discord: serenity::Context, request: RunRequest)
         sandbox = ?run.sandbox,
         "run started"
     );
-    for id in renderer.message_ids() {
+    for id in renderer.message_ids().chain(reply_to) {
         app.runs.register_message(id, &run);
     }
 
-    let personality = settings::personality(&app.db, guild_id)
-        .await
-        .unwrap_or_else(|error| {
-            error!(error = %format!("{error:#}"), %guild_id, "failed to read personality");
-            None
-        });
-    let system = prompt::system(&run, personality.as_deref());
-    let tools = tools::for_run(&run);
+    let Profile {
+        system,
+        tools,
+        max_turns,
+    } = match profile {
+        Some(profile) => profile,
+        None => Profile::assistant(&run).await,
+    };
+    let tools = tools(&run);
     let prefix = format!(
         "{system}\n{}",
         serde_json::to_string(&tools.specs()).expect("tool specs serialize to JSON")
@@ -231,7 +236,7 @@ pub async fn run(app: Arc<App>, discord: serenity::Context, request: RunRequest)
         model: &run.model,
         tools: &tools,
         system: &system,
-        max_turns: app.config.agent.max_turns,
+        max_turns,
         compaction: CompactionSettings {
             context_window: u64::from(run.model.config.context_window),
             max_output_tokens: u64::from(run.model.config.max_output_tokens),

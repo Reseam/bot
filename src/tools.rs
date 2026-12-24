@@ -35,20 +35,10 @@ impl Tool {
         F: Fn(S, A) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<ToolOutput>> + Send + 'static,
     {
-        let settings = SchemaSettings::draft2020_12().with(|settings| {
-            settings.inline_subschemas = true;
-            settings.meta_schema = None;
-        });
-        let mut parameters = Value::from(settings.into_generator().into_root_schema_for::<A>());
-        if let Some(object) = parameters.as_object_mut() {
-            object.remove("$schema");
-            object.remove("title");
-            object.remove("$defs");
-        }
         Self {
             name: name.into(),
             description: description.into(),
-            parameters,
+            parameters: parameters::<A>(),
             handler: Arc::new(move |arguments| {
                 let parsed = serde_json::from_value(arguments)
                     .map_err(|error| anyhow!("invalid tool arguments: {error}"))
@@ -67,6 +57,15 @@ impl Tool {
 pub struct ToolOutput {
     pub text: String,
     pub images: Vec<ImageData>,
+}
+
+impl ToolOutput {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -111,6 +110,20 @@ impl ToolSet {
     pub fn get(&self, name: &str) -> Option<&Tool> {
         self.tools.iter().find(|tool| tool.name == name)
     }
+}
+
+pub fn parameters<A: JsonSchema>() -> Value {
+    let settings = SchemaSettings::draft2020_12().with(|settings| {
+        settings.inline_subschemas = true;
+        settings.meta_schema = None;
+    });
+    let mut parameters = Value::from(settings.into_generator().into_root_schema_for::<A>());
+    if let Some(object) = parameters.as_object_mut() {
+        object.remove("$schema");
+        object.remove("title");
+        object.remove("$defs");
+    }
+    parameters
 }
 
 pub fn for_run(run: &Arc<Run>) -> ToolSet {

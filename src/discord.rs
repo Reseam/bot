@@ -204,4 +204,20 @@ impl History {
         }
         Ok(page)
     }
+
+    pub async fn all(
+        discord: &serenity::Context,
+        channel_id: serenity::ChannelId,
+    ) -> Result<Vec<serenity::Message>> {
+        let mut history = Self::before(channel_id, None);
+        let mut messages = Vec::new();
+        loop {
+            let page = history.next_page(discord).await?;
+            if page.is_empty() {
+                messages.reverse();
+                return Ok(messages);
+            }
+            messages.extend(page);
+        }
+    }
 }

@@ -1,0 +1,175 @@
+use std::slice;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use poise::serenity_prelude as serenity;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+
+use super::threads::{self, State, Thread};
+use super::{alerts, source};
+use crate::chat::Run;
+use crate::llm::{Message, Model, ToolChoice, ToolSpec};
+use crate::settings;
+use crate::text::truncate_chars;
+use crate::tools::{Tool, ToolOutput, ToolSet, parameters};
+
+const SUMMARY_LIMIT: usize = 1_500;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Escalate {
+    /// App, versions, device, what happens, and what was tried
+    summary: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Resolve {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FailedFix {
+    /// The playbook line with the fix, copied exactly
+    rule: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OpenThread {
+    /// At most 8 words, in English
+    title: String,
+}
+
+pub async fn thread_title(
+    model: &Model,
+    system: &str,
+    message: &Message,
+) -> Result<Option<String>> {
+    let open_thread = ToolSpec {
+        name: "open_thread".to_owned(),
+        description: "Open a help thread for this person. You answer them there.".to_owned(),
+        parameters: parameters::<OpenThread>(),
+    };
+    let completion = model
+        .complete(
+            system,
+            slice::from_ref(message),
+            &[open_thread],
+            ToolChoice::Auto,
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .context("failed to decide on a help thread")?;
+    let Some(call) = completion.message.tool_calls.first() else {
+        return Ok(None);
+    };
+    let OpenThread { title } = serde_json::from_str(&call.function.arguments)
+        .context("the model opened a help thread without a title")?;
+    Ok(Some(title))
+}
+
+pub fn for_run(run: &Arc<Run>) -> ToolSet {
+    ToolSet::new(vec![
+        Tool::new(
+            "search_source",
+            "Search the source of the latest stable Reseam Manager or patches release with a case-insensitive regular expression. Prints path:line:text. Start with scope names and a few single words joined with |, such as cards|layout; use scope code only to see defaults or how something works.",
+            run.clone(),
+            search_source,
+        ),
+        Tool::new(
+            "read_source",
+            "Read part of a file from the latest stable Reseam Manager or patches release.",
+            run.clone(),
+            read_source,
+        ),
+        Tool::new(
+            "escalate",
+            "Hand this thread to the Reseam team. It pings them once, and you stop answering here until they hand it back.",
+            run.clone(),
+            escalate,
+        ),
+        Tool::new(
+            "resolve",
+            "Mark this thread solved. It closes after your answer. Use it only when the person said it works.",
+            run.clone(),
+            resolve,
+        ),
+        Tool::new(
+            "report_failed_fix",
+            "Record that a fix from the playbook did not work for this person.",
+            run.clone(),
+            report_failed_fix,
+        ),
+    ])
+}
+
+async fn search_source(run: Arc<Run>, arguments: source::Search) -> Result<ToolOutput> {
+    source::search(&run.app.config.data_dir, &run.cancel, &arguments)
+        .await
+        .map(ToolOutput::text)
+}
+
+async fn read_source(run: Arc<Run>, arguments: source::Read) -> Result<ToolOutput> {
+    source::read(&run.app.config.data_dir, &run.cancel, &arguments)
+        .await
+        .map(ToolOutput::text)
+}
+
+async fn escalate(run: Arc<Run>, arguments: Escalate) -> Result<ToolOutput> {
+    if current_thread(&run).await?.state == State::Team {
+        bail!("the team already has this thread");
+    }
+    let owners = &run.app.config.access.owner_ids;
+    let mentions = owners
+        .iter()
+        .map(|id| format!("<@{id}> "))
+        .collect::<String>();
+    let summary = truncate_chars(&arguments.summary, SUMMARY_LIMIT);
+    run.channel_id
+        .send_message(
+            &run.discord,
+            serenity::CreateMessage::new()
+                .content(format!("{mentions}{summary}"))
+                .allowed_mentions(serenity::CreateAllowedMentions::new().users(owners)),
+        )
+        .await
+        .context("failed to ping the team")?;
+    threads::set_state(&run.app.db, run.channel_id, State::Team).await?;
+    Ok(ToolOutput::text("The team was pinged in this thread."))
+}
+
+async fn resolve(run: Arc<Run>, _arguments: Resolve) -> Result<ToolOutput> {
+    threads::set_state(&run.app.db, run.channel_id, State::Closed).await?;
+    Ok(ToolOutput::text("The thread closes after your answer."))
+}
+
+async fn report_failed_fix(run: Arc<Run>, arguments: FailedFix) -> Result<ToolOutput> {
+    let rule = arguments.rule.trim();
+    let playbook = settings::playbook(&run.app.db, run.guild_id).await?;
+    if !playbook.lines().any(|line| line.trim() == rule) {
+        bail!("copy one full line from the playbook exactly");
+    }
+    let thread = current_thread(&run).await?;
+    let failing = alerts::record_failure(&run.app.db, rule, thread.user_id, thread.id).await?;
+    if let Some(threads) = failing {
+        let links = threads
+            .iter()
+            .map(|id| format!("<#{id}> "))
+            .collect::<String>();
+        let alert = format!(
+            "This fix failed for {} people in 24 hours:\n> {rule}\n{links}",
+            threads.len()
+        );
+        alerts::post(&run.app, &run.discord, &alert).await?;
+    }
+    Ok(ToolOutput::text("Recorded."))
+}
+
+async fn current_thread(run: &Run) -> Result<Thread> {
+    threads::get(&run.app.db, run.channel_id)
+        .await?
+        .context("this is not a help thread")
+}

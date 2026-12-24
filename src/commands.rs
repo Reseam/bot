@@ -11,6 +11,7 @@ mod personality;
 mod remind;
 mod sandbox;
 mod summarize;
+mod sync;
 
 type Command = poise::Command<Data, Error>;
 type Context<'a> = poise::Context<'a, Data, Error>;
@@ -24,6 +25,7 @@ pub fn all() -> Vec<Command> {
         personality::personality(),
         remind::remind(),
         sandbox::sandbox(),
+        sync::sync(),
     ];
     commands.extend(summarize::commands());
     commands.extend(crate::moderation::commands::all());

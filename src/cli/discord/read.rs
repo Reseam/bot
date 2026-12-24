@@ -9,7 +9,7 @@ use poise::serenity_prelude as serenity;
 use super::channel;
 use crate::attachments;
 use crate::chat::Run;
-use crate::chat::context::format_message;
+use crate::chat::format::format_message;
 use crate::cli::{CommandOutput, OutputFile, snowflake};
 use crate::discord::{History, jump_link, read_channel};
 use crate::text::{parse_duration, truncate_chars};

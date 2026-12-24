@@ -3,7 +3,7 @@ use poise::serenity_prelude as serenity;
 
 use super::post_anchor;
 use crate::access;
-use crate::chat::{self, context::ContextInput, context::format_message};
+use crate::chat::{self, context::ContextInput, format::format_message};
 use crate::discord::{History, jump_link, read_channel, require_permissions, send_permission};
 use crate::text::parse_duration;
 use crate::{Data, Error};

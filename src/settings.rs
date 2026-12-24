@@ -136,3 +136,63 @@ pub async fn set_sandbox(
     .context("failed to save sandbox setting")?;
     Ok(())
 }
+
+pub async fn playbook(db: &SqlitePool, guild_id: serenity::GuildId) -> Result<String> {
+    Ok(sqlx::query_scalar::<_, Option<String>>(
+        "SELECT playbook FROM guild_settings WHERE guild_id = ?",
+    )
+    .bind(discord_id(guild_id.get())?)
+    .fetch_optional(db)
+    .await
+    .context("failed to read playbook")?
+    .flatten()
+    .unwrap_or_default())
+}
+
+pub async fn set_playbook(
+    db: &SqlitePool,
+    guild_id: serenity::GuildId,
+    playbook: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO guild_settings (guild_id, playbook) VALUES (?, ?) \
+         ON CONFLICT(guild_id) DO UPDATE SET playbook = excluded.playbook",
+    )
+    .bind(discord_id(guild_id.get())?)
+    .bind(playbook)
+    .execute(db)
+    .await
+    .context("failed to save playbook")?;
+    Ok(())
+}
+
+pub async fn latest_releases(
+    db: &SqlitePool,
+    guild_id: serenity::GuildId,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, Option<String>>(
+        "SELECT latest_releases FROM guild_settings WHERE guild_id = ?",
+    )
+    .bind(discord_id(guild_id.get())?)
+    .fetch_optional(db)
+    .await
+    .context("failed to read latest releases")?
+    .flatten())
+}
+
+pub async fn set_latest_releases(
+    db: &SqlitePool,
+    guild_id: serenity::GuildId,
+    releases: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO guild_settings (guild_id, latest_releases) VALUES (?, ?) \
+         ON CONFLICT(guild_id) DO UPDATE SET latest_releases = excluded.latest_releases",
+    )
+    .bind(discord_id(guild_id.get())?)
+    .bind(releases)
+    .execute(db)
+    .await
+    .context("failed to save latest releases")?;
+    Ok(())
+}

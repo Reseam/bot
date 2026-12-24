@@ -35,16 +35,16 @@ impl Renderer {
     pub async fn start(
         discord: &serenity::Context,
         channel_id: serenity::ChannelId,
-        reply_to: serenity::MessageId,
+        reply_to: Option<serenity::MessageId>,
     ) -> Result<Self> {
+        let mut first = serenity::CreateMessage::new()
+            .content("-# Thinking…")
+            .allowed_mentions(serenity::CreateAllowedMentions::new());
+        if let Some(reply_to) = reply_to {
+            first = first.reference_message((channel_id, reply_to));
+        }
         let mut message = channel_id
-            .send_message(
-                discord,
-                serenity::CreateMessage::new()
-                    .content("-# Thinking…")
-                    .reference_message((channel_id, reply_to))
-                    .allowed_mentions(serenity::CreateAllowedMentions::new()),
-            )
+            .send_message(discord, first)
             .await
             .context("failed to send initial run reply")?;
         message
