@@ -9,6 +9,7 @@ use super::source::{self, Repo};
 use crate::{App, settings};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const STABLE_RELEASES: usize = 2;
 
 #[derive(Deserialize)]
 struct Index {
@@ -19,6 +20,19 @@ struct Index {
 struct Release {
     version: String,
     prerelease: bool,
+    #[serde(default)]
+    description: String,
+}
+
+impl Release {
+    fn summary(&self) -> String {
+        let kind = if self.prerelease {
+            "pre-release"
+        } else {
+            "stable"
+        };
+        format!("{} ({kind})\n{}", self.version, self.description.trim())
+    }
 }
 
 pub fn spawn(app: Arc<App>) {
@@ -36,19 +50,15 @@ pub fn spawn(app: Arc<App>) {
 async fn refresh(app: &App) -> Result<()> {
     let (manager, patches) =
         tokio::try_join!(update(app, Repo::Manager), update(app, Repo::Patches))?;
-    let latest = format!("Reseam Manager {manager}, reseam-patches {patches}");
+    let latest = format!("# Reseam Manager\n{manager}\n\n# reseam-patches\n{patches}");
     settings::set_latest_releases(&app.db, app.config.discord.guild_id, &latest).await
 }
 
 async fn update(app: &App, repo: Repo) -> Result<String> {
-    let version = latest_stable(&app.http, repo).await?;
-    source::update(&app.config.data_dir, repo, &version).await?;
-    Ok(version)
-}
-
-async fn latest_stable(http: &reqwest::Client, repo: Repo) -> Result<String> {
     let url = format!("https://api.reseam.app/{}.json", repo.name());
-    http.get(&url)
+    let releases = app
+        .http
+        .get(&url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -56,9 +66,18 @@ async fn latest_stable(http: &reqwest::Client, repo: Repo) -> Result<String> {
         .json::<Index>()
         .await
         .with_context(|| format!("failed to read {url}"))?
-        .releases
-        .into_iter()
-        .find(|release| !release.prerelease)
-        .map(|release| release.version)
-        .with_context(|| format!("{url} lists no stable release"))
+        .releases;
+    let newest_stable = releases
+        .iter()
+        .position(|release| !release.prerelease)
+        .with_context(|| format!("{url} lists no stable release"))?;
+    source::update(&app.config.data_dir, repo, &releases[newest_stable].version).await?;
+    Ok(releases
+        .iter()
+        .enumerate()
+        .filter(|(index, release)| *index < newest_stable || !release.prerelease)
+        .take(newest_stable + STABLE_RELEASES)
+        .map(|(_, release)| release.summary())
+        .collect::<Vec<_>>()
+        .join("\n\n"))
 }
