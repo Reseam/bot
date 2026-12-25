@@ -5,6 +5,7 @@ use crate::chat::format::format_messages;
 use crate::discord::History;
 
 const REPORT_WINDOW_SECS: i64 = 10 * 60;
+const THREAD_MESSAGES: usize = 8;
 
 pub async fn before_report(
     discord: &serenity::Context,
@@ -24,6 +25,16 @@ pub async fn before_report(
         guild_id,
         messages,
     ))
+}
+
+pub async fn latest(
+    discord: &serenity::Context,
+    guild_id: serenity::GuildId,
+    id: serenity::ChannelId,
+) -> Result<String> {
+    let mut messages = History::before(id, None).next_page(discord).await?;
+    messages.truncate(THREAD_MESSAGES);
+    Ok(section("THEIR HELP THREAD", discord, guild_id, messages))
 }
 
 pub async fn since_last_answer(

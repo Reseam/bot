@@ -5,8 +5,9 @@ use poise::serenity_prelude as serenity;
 use tracing::error;
 
 use super::threads::{self, State, Thread};
+use super::tools::Request;
 use super::{history, prompt, tools};
-use crate::access::Tier;
+use crate::access::{self, Tier};
 use crate::chat::context::{self, ContextInput};
 use crate::chat::{self, Profile, RunRequest};
 use crate::llm::{Message, Model};
@@ -16,11 +17,12 @@ use crate::{App, conversations, settings};
 const MAX_TURNS: u32 = 15;
 const TITLE_LIMIT: usize = 90;
 
-pub async fn open(
+pub async fn handle_request(
     app: &Arc<App>,
     discord: &serenity::Context,
     guild_id: serenity::GuildId,
     message: &serenity::Message,
+    recent: Option<Thread>,
 ) -> Result<()> {
     let model = chat::guild_model(app, guild_id, Tier::Member).await;
     let invoker = fetch_author(discord, message).await?;
@@ -34,16 +36,66 @@ pub async fn open(
         history::before_report(discord, guild_id, message).await?,
     )
     .await;
-    let system = system_prompt(app, guild_id).await?;
-    let Some(title) = tools::thread_title(&model, &system, &input).await? else {
-        return Ok(());
+    let thread_messages = match &recent {
+        Some(thread) => Some(history::latest(discord, guild_id, thread.id).await?),
+        None => None,
     };
+    let system = prompt::for_help_channel(
+        &system_prompt(app, guild_id).await?,
+        thread_messages.as_deref(),
+    );
+    match tools::read_request(&model, &system, &input, recent).await? {
+        Some(Request::New { title }) => {
+            open(app, discord, message, &title, invoker, model, input).await
+        }
+        Some(Request::FollowUp(thread)) => {
+            follow_up(app, discord, guild_id, message, &thread).await
+        }
+        None => Ok(()),
+    }
+}
+
+async fn follow_up(
+    app: &Arc<App>,
+    discord: &serenity::Context,
+    guild_id: serenity::GuildId,
+    message: &serenity::Message,
+    thread: &Thread,
+) -> Result<()> {
+    let already_answering = app.runs.get_conversation(thread.conversation_id).is_some();
+    let place = if thread.state == State::Team {
+        format!(
+            "The team is helping you in <#{}>. Please write there.",
+            thread.id
+        )
+    } else {
+        answer(app, discord, guild_id, thread, message).await?;
+        format!("I'm answering in <#{}>.", thread.id)
+    };
+    if !already_answering {
+        message
+            .reply(discord, place)
+            .await
+            .context("failed to point to a help thread")?;
+    }
+    Ok(())
+}
+
+async fn open(
+    app: &Arc<App>,
+    discord: &serenity::Context,
+    message: &serenity::Message,
+    title: &str,
+    invoker: serenity::Member,
+    model: Arc<Model>,
+    input: Message,
+) -> Result<()> {
     let channel = message
         .channel_id
         .create_thread_from_message(
             discord,
             message.id,
-            serenity::CreateThread::new(truncate_chars(&title, TITLE_LIMIT))
+            serenity::CreateThread::new(truncate_chars(title, TITLE_LIMIT))
                 .auto_archive_duration(serenity::AutoArchiveDuration::OneDay),
         )
         .await
@@ -54,7 +106,7 @@ pub async fn open(
         .await
         .context("failed to add the member to their help thread")?;
     let conversation_id =
-        conversations::create(&app.db, guild_id, channel.id, invoker.user.id).await?;
+        conversations::create(&app.db, invoker.guild_id, channel.id, invoker.user.id).await?;
     let thread = threads::create(&app.db, channel.id, invoker.user.id, conversation_id).await?;
     launch(app, discord, &thread, invoker, model, input).await
 }
@@ -85,6 +137,11 @@ pub async fn answer(
         State::Team => history::since_last_answer(discord, guild_id, message).await?,
         State::Active | State::Closed => String::new(),
     };
+    let context_text = if access::is_staff(&app.config, invoker.user.id, &invoker.roles) {
+        format!("{missed}\n\n{}", prompt::FROM_THE_TEAM)
+    } else {
+        missed
+    };
     let input = context::addressed_message(
         app,
         discord,
@@ -92,7 +149,7 @@ pub async fn answer(
         &invoker,
         model.config.vision,
         ContextInput::from(message),
-        missed,
+        context_text,
     )
     .await;
     launch(app, discord, thread, invoker, model, input).await

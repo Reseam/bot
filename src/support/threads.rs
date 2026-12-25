@@ -79,7 +79,7 @@ pub async fn get(db: &SqlitePool, id: serenity::ChannelId) -> Result<Option<Thre
         .transpose()
 }
 
-pub async fn open_for(db: &SqlitePool, user_id: serenity::UserId) -> Result<Option<Thread>> {
+pub async fn recent_for(db: &SqlitePool, user_id: serenity::UserId) -> Result<Option<Thread>> {
     sqlx::query_as::<_, ThreadRow>(
         "SELECT thread_id, user_id, conversation_id, state FROM support_threads \
          WHERE user_id = ? AND state != ? AND updated_at > ? \
@@ -90,7 +90,7 @@ pub async fn open_for(db: &SqlitePool, user_id: serenity::UserId) -> Result<Opti
     .bind(serenity::Timestamp::now().unix_timestamp() - QUIET_SECS)
     .fetch_optional(db)
     .await
-    .context("failed to find open help thread")?
+    .context("failed to find a recent help thread")?
     .map(Thread::try_from)
     .transpose()
 }

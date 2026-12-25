@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use poise::serenity_prelude as serenity;
 
 use crate::{App, access, chat};
@@ -16,8 +16,6 @@ mod threads;
 mod tools;
 
 use threads::State;
-
-const FORWARDED: char = '👀';
 
 pub async fn handle_message(
     app: &Arc<App>,
@@ -46,7 +44,7 @@ pub async fn handle_message(
         return Ok(false);
     };
     if staff {
-        if hands_back(discord, message, guild_id) {
+        if calls_bot(discord, message, guild_id) {
             runs::answer(app, discord, guild_id, &thread, message).await?;
         } else {
             threads::set_state(&app.db, thread.id, State::Team).await?;
@@ -55,7 +53,7 @@ pub async fn handle_message(
             }
         }
     } else if message.author.id == thread.user_id {
-        if thread.state == State::Team {
+        if thread.state == State::Team && !calls_bot(discord, message, guild_id) {
             threads::touch(&app.db, thread.id).await?;
         } else {
             runs::answer(app, discord, guild_id, &thread, message).await?;
@@ -81,17 +79,8 @@ async fn handle_help_request(
     message: &serenity::Message,
 ) -> Result<()> {
     let _lock = app.help_locks.lock(&message.author.id).await;
-    match threads::open_for(&app.db, message.author.id).await? {
-        None => runs::open(app, discord, guild_id, message).await,
-        Some(thread) if thread.state == State::Team => Ok(()),
-        Some(thread) => {
-            message
-                .react(discord, FORWARDED)
-                .await
-                .context("failed to acknowledge a forwarded help message")?;
-            runs::answer(app, discord, guild_id, &thread, message).await
-        }
-    }
+    let recent = threads::recent_for(&app.db, message.author.id).await?;
+    runs::handle_request(app, discord, guild_id, message, recent).await
 }
 
 fn is_user_message(message: &serenity::Message) -> bool {
@@ -108,8 +97,8 @@ fn replies_to_someone_else(message: &serenity::Message) -> bool {
         .is_some_and(|referenced| referenced.author.id != message.author.id)
 }
 
-// Discord counts a reply to the bot as a mention, but only a typed one hands the thread back.
-fn hands_back(
+// Discord counts a reply to the bot as a mention, but only a typed one gets it to answer while the team is helping.
+fn calls_bot(
     discord: &serenity::Context,
     message: &serenity::Message,
     guild_id: serenity::GuildId,

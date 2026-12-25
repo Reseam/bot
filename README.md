@@ -43,9 +43,9 @@ Mention the bot or reply to it to start a run, and reply to its answer to contin
 
 With `[support]` configured, the bot helps members in the help channel. Everyone can use it there, with or without the AI Access role.
 
-- The bot reads each new message from a member and opens a thread to answer in when there is something to help with. Replies to someone else are ignored. Later messages from the same person in the help channel go to their open thread.
-- Team members and helpers never get a thread. Their message in a help thread stops the bot there until one of them mentions it.
-- The bot answers from the playbook and from the source of the latest stable Reseam Manager and patches releases, which it checks for every hour. It has no shell, web, moderation, or write access in these threads.
+- The bot reads each new message from a member and opens a thread to answer in when there is something to help with. Replies to someone else are ignored. Later messages from the same person in the help channel either get a new thread or, when they are about the same problem, an answer in their thread from the last day and a link to it.
+- Team members and helpers never get a thread. Their message in a help thread stops the bot there until one of them or the member mentions it.
+- The bot answers from the playbook and from the source of the latest stable Reseam Manager and patches releases, which it checks for every hour. It also knows the notes of the last two stable releases and newer pre-releases. It has no shell, web, moderation, or write access in these threads.
 - When it can't help, it pings the owners once in the thread and stops answering. When the member says it works, it closes the thread. Threads close after a day without messages.
 
 The playbook is every message people wrote in the playbook channel, oldest first. `/sync` (team) replaces the saved copy, and open threads use the new one from their next answer. Anyone who can write in that channel can change what the bot says, so keep it team-only.

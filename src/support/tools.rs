@@ -16,6 +16,7 @@ use crate::text::truncate_chars;
 use crate::tools::{Tool, ToolOutput, ToolSet, parameters};
 
 const SUMMARY_LIMIT: usize = 1_500;
+const USE_THREAD: &str = "use_thread";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -48,33 +49,55 @@ struct OpenThread {
     title: String,
 }
 
-pub async fn thread_title(
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UseThread {}
+
+pub enum Request {
+    New { title: String },
+    FollowUp(Thread),
+}
+
+pub async fn read_request(
     model: &Model,
     system: &str,
     message: &Message,
-) -> Result<Option<String>> {
-    let open_thread = ToolSpec {
+    recent: Option<Thread>,
+) -> Result<Option<Request>> {
+    let mut specs = vec![ToolSpec {
         name: "open_thread".to_owned(),
-        description: "Open a help thread for this person. You answer them there.".to_owned(),
+        description: "Open a new help thread for this person. You answer them there.".to_owned(),
         parameters: parameters::<OpenThread>(),
-    };
+    }];
+    if recent.is_some() {
+        specs.push(ToolSpec {
+            name: USE_THREAD.to_owned(),
+            description: "Answer in the help thread they already have.".to_owned(),
+            parameters: parameters::<UseThread>(),
+        });
+    }
     let completion = model
         .complete(
             system,
             slice::from_ref(message),
-            &[open_thread],
+            &specs,
             ToolChoice::Auto,
             &CancellationToken::new(),
             |_| {},
         )
         .await
-        .context("failed to decide on a help thread")?;
+        .context("failed to read a help request")?;
     let Some(call) = completion.message.tool_calls.first() else {
         return Ok(None);
     };
+    if let Some(thread) = recent
+        && call.function.name == USE_THREAD
+    {
+        return Ok(Some(Request::FollowUp(thread)));
+    }
     let OpenThread { title } = serde_json::from_str(&call.function.arguments)
         .context("the model opened a help thread without a title")?;
-    Ok(Some(title))
+    Ok(Some(Request::New { title }))
 }
 
 pub fn for_run(run: &Arc<Run>) -> ToolSet {
