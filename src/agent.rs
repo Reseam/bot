@@ -13,6 +13,8 @@ use crate::tools::{ImageData, ToolOutput, ToolSet};
 
 const STEP_LIMIT_NOTICE: &str = "STEP LIMIT REACHED (notice from the bot, not a user): tools are disabled for this last step. Answer the invoker's request now with what you have found, and say plainly what is incomplete.";
 
+const LATE_MESSAGE_NOTICE: &str = "NEW MESSAGE (notice from the bot, not a user): the message above arrived while you were answering. Your last answer is not shown. Write one answer that covers everything.";
+
 mod compaction;
 
 use compaction::{ContextUsage, compact_if_needed};
@@ -148,6 +150,10 @@ impl Agent<'_> {
                 if drain_steering(steering, transcript) == 0 {
                     return Ok(Outcome::Finished);
                 }
+                transcript.push(Message::User {
+                    content: UserContent::Text(LATE_MESSAGE_NOTICE.to_owned()),
+                });
+                let _ = events.send(AgentEvent::TurnRestarted);
                 continue;
             }
 
