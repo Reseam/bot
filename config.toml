@@ -29,11 +29,8 @@ context_window = 1048576
 max_output_tokens = 16000
 vision = true
 
-[llm.providers.openrouter.models.extra_body]
-service_tier = "flex"
-
 [llm.providers.openrouter.models.extra_body.provider]
-only = ["openai/flex"]
+order = ["openai/flex", "openai"]
 allow_fallbacks = false
 
 [llm.providers.anthropic]
